@@ -1,12 +1,11 @@
 package com.example.data.apk
 
-import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
-import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.core.content.FileProvider
 import com.example.domain.model.ApkInspectionResult
 import com.example.domain.model.InstalledAppInfo
 import kotlinx.coroutines.Dispatchers
@@ -16,7 +15,6 @@ import net.lingala.zip4j.model.ZipParameters
 import net.lingala.zip4j.model.enums.CompressionLevel
 import net.lingala.zip4j.model.enums.CompressionMethod
 import java.io.File
-import java.io.FileInputStream
 import java.security.MessageDigest
 
 class ApkManager(private val context: Context) {
@@ -106,7 +104,7 @@ class ApkManager(private val context: Context) {
             appName = appName,
             versionName = info?.versionName ?: "1.0",
             versionCode = versionCode,
-            minSdk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) appInfo?.minSdkVersion ?: 24 else 24,
+            minSdk = appInfo?.minSdkVersion ?: 24,
             targetSdk = appInfo?.targetSdkVersion ?: 35,
             permissions = perms,
             splitEntries = splitEntries,
@@ -117,16 +115,34 @@ class ApkManager(private val context: Context) {
 
     suspend fun listInstalledUserApps(): List<InstalledAppInfo> = withContext(Dispatchers.IO) {
         val pm = context.packageManager
-        val packages = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(0L))
+        val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        }
+        val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.queryIntentActivities(launcherIntent, PackageManager.ResolveInfoFlags.of(0L))
         } else {
             @Suppress("DEPRECATION")
-            pm.getInstalledPackages(0)
+            pm.queryIntentActivities(launcherIntent, 0)
         }
-        packages.mapNotNull { pkg ->
+
+        val seenPackages = mutableSetOf<String>()
+        resolved.mapNotNull { resolveInfo ->
+            val pkgName = resolveInfo.activityInfo?.packageName ?: return@mapNotNull null
+            if (!seenPackages.add(pkgName)) return@mapNotNull null
+
+            val pkg = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.getPackageInfo(pkgName, PackageManager.PackageInfoFlags.of(0L))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageInfo(pkgName, 0)
+                }
+            }.getOrNull() ?: return@mapNotNull null
+
             val appInfo = pkg.applicationInfo ?: return@mapNotNull null
             val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
             if (isSystem) return@mapNotNull null
+
             val baseApk = File(appInfo.sourceDir)
             val splits = appInfo.splitSourceDirs?.toList().orEmpty()
             val totalSize = baseApk.length() + splits.sumOf { File(it).length() }
@@ -163,45 +179,35 @@ class ApkManager(private val context: Context) {
     }
 
     suspend fun installPackageSession(file: File): Unit = withContext(Dispatchers.IO) {
-        val installer = context.packageManager.packageInstaller
-        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
-        val sessionId = installer.createSession(params)
-        val session = installer.openSession(sessionId)
-
         val lower = file.name.lowercase()
-        val tempDir = File(context.cacheDir, "apk_install_${System.currentTimeMillis()}").apply { mkdirs() }
-        try {
-            val apkFiles: List<File> = if (lower.endsWith(".apks") || lower.endsWith(".xapk") || lower.endsWith(".apkm")) {
-                val zip = ZipFile(file)
-                zip.fileHeaders
-                    .filter { it.fileName.lowercase().endsWith(".apk") }
-                    .mapNotNull { header ->
-                        zip.extractFile(header, tempDir.absolutePath)
-                        File(tempDir, header.fileName).takeIf { it.exists() }
-                    }
-            } else {
-                listOf(file)
+        val installDir = File(context.cacheDir, "apk_view_cache").apply { mkdirs() }
+        val targetApk: File = if (lower.endsWith(".apks") || lower.endsWith(".xapk") || lower.endsWith(".apkm")) {
+            val zip = ZipFile(file)
+            val baseHeader = zip.fileHeaders.firstOrNull {
+                it.fileName.equals("base.apk", ignoreCase = true) ||
+                    it.fileName.lowercase().endsWith("/base.apk")
+            } ?: zip.fileHeaders.firstOrNull { it.fileName.lowercase().endsWith(".apk") }
+                ?: throw IllegalArgumentException("No APK payload found inside ${file.name}")
+
+            zip.extractFile(baseHeader, installDir.absolutePath)
+            File(installDir, baseHeader.fileName).also {
+                require(it.exists()) { "Could not prepare APK from ${file.name}" }
             }
-
-            require(apkFiles.isNotEmpty()) { "No APK payloads found inside ${file.name}" }
-
-            apkFiles.forEachIndexed { index, apk ->
-                session.openWrite("split_$index.apk", 0, apk.length()).use { out ->
-                    FileInputStream(apk).use { input ->
-                        input.copyTo(out, 64 * 1024)
-                    }
-                    session.fsync(out)
-                }
-            }
-
-            val callbackIntent = Intent(context, PackageInstallReceiver::class.java)
-            val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
-            val pendingIntent = PendingIntent.getBroadcast(context, sessionId, callbackIntent, pendingFlags)
-            session.commit(pendingIntent.intentSender)
-        } finally {
-            session.close()
-            tempDir.deleteRecursively()
+        } else {
+            val staged = File(installDir, file.name)
+            file.copyTo(staged, overwrite = true)
+            staged
         }
+
+        val uri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            targetApk
+        )
+        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(viewIntent)
     }
 }

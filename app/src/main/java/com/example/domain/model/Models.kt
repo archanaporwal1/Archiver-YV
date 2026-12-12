@@ -2,6 +2,12 @@ package com.example.domain.model
 
 import java.util.UUID
 
+enum class ThemeMode(val label: String) {
+    SYSTEM("System"),
+    DARK("Dark"),
+    LIGHT("Light")
+}
+
 enum class AppThemeAccent(val label: String) {
     EMERALD("Emerald"),
     COBALT("Cobalt"),
@@ -254,7 +260,8 @@ data class BrowserTab(
     val title: String,
     val currentPath: String,
     val activeArchivePath: String? = null,
-    val internalArchiveDir: String = ""
+    val internalArchiveDir: String = "",
+    val activeArchivePassword: String? = null
 )
 
 data class ClipboardState(

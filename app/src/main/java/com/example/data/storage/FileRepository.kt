@@ -194,10 +194,17 @@ class FileRepository(private val context: Context) {
     ): Int = withContext(Dispatchers.IO) {
         val destFolder = File(destinationDir)
         if (!destFolder.exists()) destFolder.mkdirs()
+        val destCanonical = destFolder.canonicalPath
         var count = 0
         paths.forEach { srcPath ->
             val src = File(srcPath)
             if (src.exists()) {
+                val srcCanonical = src.canonicalPath
+                val isSelfOrDescendant = destCanonical == srcCanonical ||
+                    destCanonical.startsWith(srcCanonical + File.separator)
+                if (src.isDirectory && isSelfOrDescendant) {
+                    return@forEach
+                }
                 val target = resolveNonColliding(destFolder, src.name)
                 if (move && src.renameTo(target)) {
                     count++

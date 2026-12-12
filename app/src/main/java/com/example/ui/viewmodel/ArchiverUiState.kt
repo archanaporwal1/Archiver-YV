@@ -13,6 +13,7 @@ import com.example.domain.model.PreviewPayload
 import com.example.domain.model.SmartExtractAnalysis
 import com.example.domain.model.StorageAnalysisResult
 import com.example.domain.model.VaultPasswordEntry
+import com.example.ui.screens.LegalSection
 
 enum class MainDestination {
     FILES,
@@ -47,11 +48,12 @@ data class ArchiverUiState(
     val showCompressSheet: Boolean = false,
     val compressSources: List<String> = emptyList(),
     val smartExtractAnalysis: SmartExtractAnalysis? = null,
-    val pendingExtractPasswordPrompt: String? = null,
+    val pendingArchivePasswordPath: String? = null,
     val activeArchiveEntriesCache: List<ArchiveEntryNode> = emptyList(),
     val checksumReport: ChecksumReport? = null,
     val previewPayload: PreviewPayload? = null,
     val inspectedApk: ApkInspectionResult? = null,
+    val activeLegalSection: LegalSection? = null,
 
     // Analyzer & Apps
     val storageAnalysis: StorageAnalysisResult? = null,

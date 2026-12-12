@@ -19,6 +19,5 @@
 -keep class net.lingala.zip4j.** { *; }
 -dontwarn net.lingala.zip4j.**
 
-# Keep BroadcastReceiver & ForegroundService
+# Keep ForegroundService
 -keep class com.example.service.ArchiveWorkerService { *; }
--keep class com.example.data.apk.PackageInstallReceiver { *; }

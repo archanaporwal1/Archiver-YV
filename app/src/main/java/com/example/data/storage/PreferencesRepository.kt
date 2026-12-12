@@ -9,12 +9,14 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.model.AppThemeAccent
 import com.example.domain.model.DensityMode
 import com.example.domain.model.SortField
+import com.example.domain.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
 private val Context.archiverPrefs by preferencesDataStore(name = "archiver_yv_settings")
 
 data class AppPreferences(
+    val themeMode: ThemeMode = ThemeMode.DARK,
     val accent: AppThemeAccent = AppThemeAccent.EMERALD,
     val amoledBlack: Boolean = true,
     val dynamicColor: Boolean = false,
@@ -29,6 +31,7 @@ data class AppPreferences(
 
 class PreferencesRepository(private val context: Context) {
     private object Keys {
+        val THEME_MODE = stringPreferencesKey("theme_mode")
         val ACCENT = stringPreferencesKey("accent")
         val AMOLED = booleanPreferencesKey("amoled_black")
         val DYNAMIC = booleanPreferencesKey("dynamic_color")
@@ -43,6 +46,7 @@ class PreferencesRepository(private val context: Context) {
 
     val preferences: Flow<AppPreferences> = context.archiverPrefs.data.map { prefs ->
         AppPreferences(
+            themeMode = runCatching { ThemeMode.valueOf(prefs[Keys.THEME_MODE] ?: "") }.getOrDefault(ThemeMode.DARK),
             accent = runCatching { AppThemeAccent.valueOf(prefs[Keys.ACCENT] ?: "") }.getOrDefault(AppThemeAccent.EMERALD),
             amoledBlack = prefs[Keys.AMOLED] ?: true,
             dynamicColor = prefs[Keys.DYNAMIC] ?: false,
@@ -54,6 +58,10 @@ class PreferencesRepository(private val context: Context) {
             parallelQueue = prefs[Keys.PARALLEL] ?: true,
             smartExtractEnabled = prefs[Keys.SMART_EXTRACT] ?: true
         )
+    }
+
+    suspend fun updateThemeMode(mode: ThemeMode) {
+        context.archiverPrefs.edit { it[Keys.THEME_MODE] = mode.name }
     }
 
     suspend fun updateAccent(accent: AppThemeAccent) {

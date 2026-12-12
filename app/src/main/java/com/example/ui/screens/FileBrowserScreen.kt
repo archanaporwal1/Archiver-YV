@@ -31,29 +31,34 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.BookmarkAdded
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Splitscreen
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
@@ -103,6 +108,9 @@ import java.io.File
 @Composable
 fun FileBrowserScreen(
     state: ArchiverUiState,
+    isDarkTheme: Boolean,
+    onToggleDarkLight: () -> Unit,
+    onOpenHelp: () -> Unit,
     onSelectTab: (Int) -> Unit,
     onAddTab: () -> Unit,
     onCloseTab: (Int) -> Unit,
@@ -129,6 +137,7 @@ fun FileBrowserScreen(
     onComputeChecksums: (File) -> Unit,
     onInspectApk: (File) -> Unit,
     onBookmark: (String) -> Unit,
+    onRemoveBookmark: (String) -> Unit,
     onSortChange: (SortField, Boolean) -> Unit,
     onRequestAllFilesPermission: () -> Unit,
     onOpenSafTree: () -> Unit,
@@ -136,7 +145,7 @@ fun FileBrowserScreen(
     onPostMessage: (String) -> Unit
 ) {
     val clipboardManager = LocalClipboardManager.current
-    var showSortMenu by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
     var fabExpanded by remember { mutableStateOf(false) }
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
@@ -176,7 +185,9 @@ fun FileBrowserScreen(
                     Text(
                         text = "Archiver-YV",
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = "Offline • Zero Internet • ${state.primaryEntries.size} items",
@@ -184,6 +195,16 @@ fun FileBrowserScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                IconButton(
+                    onClick = onToggleDarkLight,
+                    modifier = Modifier.testTag("theme_toggle_button")
+                ) {
+                    Icon(
+                        imageVector = if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                        contentDescription = if (isDarkTheme) "Switch to Light Mode" else "Switch to Dark Mode"
                     )
                 }
 
@@ -207,12 +228,30 @@ fun FileBrowserScreen(
 
                 Box {
                     IconButton(
-                        onClick = { showSortMenu = true },
+                        onClick = { showOverflowMenu = true },
                         modifier = Modifier.testTag("sort_menu_button")
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = "Sort options")
+                        Icon(Icons.Rounded.MoreVert, contentDescription = "Sort, refresh, and help")
                     }
-                    DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
+                    DropdownMenu(expanded = showOverflowMenu, onDismissRequest = { showOverflowMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Refresh Directory") },
+                            leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
+                            onClick = {
+                                showOverflowMenu = false
+                                onRefresh()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Help, Privacy & Terms") },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.HelpOutline, contentDescription = null) },
+                            onClick = {
+                                showOverflowMenu = false
+                                onOpenHelp()
+                            },
+                            modifier = Modifier.testTag("help_button")
+                        )
+                        HorizontalDivider()
                         SortField.entries.forEach { field ->
                             val isCurrent = state.preferences.sortField == field
                             DropdownMenuItem(
@@ -220,20 +259,17 @@ fun FileBrowserScreen(
                                     val arrow = if (isCurrent) {
                                         if (state.preferences.sortAscending) " ↑" else " ↓"
                                     } else ""
-                                    Text("${field.label}$arrow")
+                                    Text("Sort: ${field.label}$arrow")
                                 },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = null) },
                                 onClick = {
                                     val asc = if (isCurrent) !state.preferences.sortAscending else true
                                     onSortChange(field, asc)
-                                    showSortMenu = false
+                                    showOverflowMenu = false
                                 }
                             )
                         }
                     }
-                }
-
-                IconButton(onClick = onRefresh) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh directory")
                 }
             }
 
@@ -327,7 +363,11 @@ fun FileBrowserScreen(
                 }
             }
 
-            // Quick Locations & SAF Picker Strip
+            // Quick Locations, Bookmarks & SAF Picker Strip
+            val quickPaths = remember(state.quickLocations) { state.quickLocations.map { it.second }.toSet() }
+            val customBookmarks = remember(state.bookmarks, quickPaths) {
+                state.bookmarks.filterNot { quickPaths.contains(it.second) }
+            }
             LazyRow(
                 modifier = Modifier.fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
@@ -337,6 +377,24 @@ fun FileBrowserScreen(
                     AssistChip(
                         onClick = { onNavigate(path, state.activePaneIndex) },
                         label = { Text(label, style = MaterialTheme.typography.labelMedium) }
+                    )
+                }
+                items(customBookmarks, key = { it.second }) { (label, path) ->
+                    AssistChip(
+                        onClick = { onNavigate(path, state.activePaneIndex) },
+                        label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.Star, contentDescription = null, modifier = Modifier.size(16.dp), tint = YvGold)
+                        },
+                        trailingIcon = {
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = "Remove bookmark $label",
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clickable { onRemoveBookmark(path) }
+                            )
+                        }
                     )
                 }
                 item {
@@ -405,8 +463,17 @@ fun FileBrowserScreen(
                         }) {
                             Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy path", modifier = Modifier.size(18.dp))
                         }
-                        IconButton(onClick = { onBookmark(activeTab.currentPath) }) {
-                            Icon(Icons.Rounded.BookmarkAdd, contentDescription = "Bookmark folder", modifier = Modifier.size(18.dp))
+                        val isBookmarked = state.bookmarks.any { it.second == activeTab.currentPath }
+                        IconButton(onClick = {
+                            if (isBookmarked) onRemoveBookmark(activeTab.currentPath)
+                            else onBookmark(activeTab.currentPath)
+                        }) {
+                            Icon(
+                                imageVector = if (isBookmarked) Icons.Rounded.BookmarkAdded else Icons.Rounded.BookmarkAdd,
+                                contentDescription = if (isBookmarked) "Remove bookmark" else "Bookmark folder",
+                                tint = if (isBookmarked) YvGold else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                 }

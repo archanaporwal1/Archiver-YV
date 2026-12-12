@@ -1,5 +1,8 @@
 package com.example.ui.viewmodel
 
+import android.content.ContentResolver
+import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -15,8 +18,10 @@ import com.example.domain.model.FileNode
 import com.example.domain.model.InstalledAppInfo
 import com.example.domain.model.PreviewPayload
 import com.example.domain.model.SortField
+import com.example.domain.model.ThemeMode
 import com.example.domain.model.VaultPasswordEntry
 import com.example.nativebridge.NativeArchiveBridge
+import com.example.ui.screens.LegalSection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -145,7 +150,8 @@ class ArchiverViewModel(private val container: ArchiverContainer) : ViewModel() 
                 title = File(path).name.ifBlank { "Root" },
                 currentPath = path,
                 activeArchivePath = null,
-                internalArchiveDir = ""
+                internalArchiveDir = "",
+                activeArchivePassword = null
             ) else tab
         }
         _uiState.update { it.copy(tabs = updatedTabs, selectedPaths = emptySet()) }
@@ -157,7 +163,9 @@ class ArchiverViewModel(private val container: ArchiverContainer) : ViewModel() 
         if (tab.activeArchivePath != null) {
             if (tab.internalArchiveDir.isEmpty()) {
                 val updated = _uiState.value.tabs.mapIndexed { i, t ->
-                    if (i == _uiState.value.activeTabIndex) t.copy(activeArchivePath = null, internalArchiveDir = "") else t
+                    if (i == _uiState.value.activeTabIndex) {
+                        t.copy(activeArchivePath = null, internalArchiveDir = "", activeArchivePassword = null)
+                    } else t
                 }
                 _uiState.update { it.copy(tabs = updated, selectedPaths = emptySet()) }
                 refreshActiveDirectory()
@@ -247,28 +255,48 @@ class ArchiverViewModel(private val container: ArchiverContainer) : ViewModel() 
                     if (i == _uiState.value.activeTabIndex) {
                         t.copy(
                             activeArchivePath = archiveFile.absolutePath,
-                            internalArchiveDir = ""
+                            internalArchiveDir = "",
+                            activeArchivePassword = password
                         )
                     } else t
                 }
+                val needsPrompt = password.isNullOrEmpty() && entries.any { it.isEncrypted }
                 _uiState.update {
                     it.copy(
                         tabs = updated,
                         activeArchiveEntriesCache = entries,
                         isLoadingDirectory = false,
-                        selectedPaths = emptySet()
+                        selectedPaths = emptySet(),
+                        pendingArchivePasswordPath = if (needsPrompt) archiveFile.absolutePath else null
                     )
                 }
                 refreshArchiveVirtualFolder()
             } catch (t: Throwable) {
+                val msg = (t.message ?: "") + " " + t.javaClass.simpleName
+                val isPasswordIssue = msg.contains("password", ignoreCase = true) || msg.contains("encrypt", ignoreCase = true)
                 _uiState.update {
                     it.copy(
                         isLoadingDirectory = false,
-                        statusMessage = t.message ?: "Unable to open archive"
+                        pendingArchivePasswordPath = if (isPasswordIssue) archiveFile.absolutePath else it.pendingArchivePasswordPath,
+                        statusMessage = if (isPasswordIssue && password != null) {
+                            "Incorrect archive password"
+                        } else if (!isPasswordIssue) {
+                            t.message ?: "Unable to open archive"
+                        } else null
                     )
                 }
             }
         }
+    }
+
+    fun submitArchivePassword(password: String) {
+        val path = _uiState.value.pendingArchivePasswordPath ?: return
+        _uiState.update { it.copy(pendingArchivePasswordPath = null) }
+        openArchiveAsFolder(File(path), password)
+    }
+
+    fun dismissArchivePasswordPrompt() {
+        _uiState.update { it.copy(pendingArchivePasswordPath = null) }
     }
 
     fun refreshActiveDirectory() {
@@ -389,8 +417,13 @@ class ArchiverViewModel(private val container: ArchiverContainer) : ViewModel() 
                 val parent = oldEntry.substringBeforeLast('/', "")
                 val target = if (parent.isEmpty()) newName else "$parent/$newName"
                 runCatching {
-                    container.archiveEngine.renameArchiveEntryInPlace(File(tab.activeArchivePath), oldEntry, target)
-                    openArchiveAsFolder(File(tab.activeArchivePath))
+                    container.archiveEngine.renameArchiveEntryInPlace(
+                        File(tab.activeArchivePath),
+                        oldEntry,
+                        target,
+                        tab.activeArchivePassword
+                    )
+                    openArchiveAsFolder(File(tab.activeArchivePath), tab.activeArchivePassword)
                     postMessage("Renamed inside archive")
                 }.onFailure { postMessage(it.message ?: "Rename failed") }
             } else {
@@ -415,14 +448,18 @@ class ArchiverViewModel(private val container: ArchiverContainer) : ViewModel() 
                     val entryPath = node?.archiveEntryPath
                     if (entryPath != null) {
                         runCatching {
-                            container.archiveEngine.deleteArchiveEntryInPlace(archiveFile, entryPath)
+                            container.archiveEngine.deleteArchiveEntryInPlace(
+                                archiveFile,
+                                entryPath,
+                                tab.activeArchivePassword
+                            )
                             count++
                         }.onFailure { postMessage(it.message ?: "In-place delete unsupported") }
                     }
                 }
                 clearSelection()
                 if (count > 0) {
-                    openArchiveAsFolder(archiveFile)
+                    openArchiveAsFolder(archiveFile, tab.activeArchivePassword)
                     postMessage("Removed $count archive entries in-place")
                 }
             } else {
@@ -459,9 +496,13 @@ class ArchiverViewModel(private val container: ArchiverContainer) : ViewModel() 
                 val archiveFile = File(tab.activeArchivePath)
                 runCatching {
                     clip.paths.forEach { src ->
-                        container.archiveEngine.addFileToArchiveInPlace(archiveFile, File(src))
+                        container.archiveEngine.addFileToArchiveInPlace(
+                            archiveFile,
+                            File(src),
+                            tab.activeArchivePassword
+                        )
                     }
-                    openArchiveAsFolder(archiveFile)
+                    openArchiveAsFolder(archiveFile, tab.activeArchivePassword)
                     postMessage("Added ${clip.paths.size} item(s) directly to archive")
                 }.onFailure { postMessage(it.message ?: "In-place add failed") }
             } else {
@@ -596,9 +637,10 @@ class ArchiverViewModel(private val container: ArchiverContainer) : ViewModel() 
     }
 
     private fun openArchiveEntryPreview(archiveFile: File, entryPath: String) {
+        val password = _uiState.value.activeTab?.activeArchivePassword
         viewModelScope.launch {
             runCatching {
-                val bytes = container.archiveEngine.extractEntryBytes(archiveFile, entryPath)
+                val bytes = container.archiveEngine.extractEntryBytes(archiveFile, entryPath, password)
                 val name = entryPath.substringAfterLast('/')
                 val ext = name.substringAfterLast('.', "").lowercase()
                 val isImage = ext in setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")
@@ -616,8 +658,18 @@ class ArchiverViewModel(private val container: ArchiverContainer) : ViewModel() 
                 )
             }.onSuccess { payload ->
                 _uiState.update { it.copy(previewPayload = payload) }
-            }.onFailure {
-                postMessage(it.message ?: "Unable to read entry")
+            }.onFailure { err ->
+                val msg = (err.message ?: "") + " " + err.javaClass.simpleName
+                if (msg.contains("password", ignoreCase = true) || msg.contains("encrypt", ignoreCase = true)) {
+                    _uiState.update {
+                        it.copy(
+                            pendingArchivePasswordPath = archiveFile.absolutePath,
+                            statusMessage = "Enter archive password to decrypt entry"
+                        )
+                    }
+                } else {
+                    postMessage(err.message ?: "Unable to read entry")
+                }
             }
         }
     }
@@ -708,10 +760,67 @@ class ArchiverViewModel(private val container: ArchiverContainer) : ViewModel() 
         }
     }
 
+    fun removeBookmark(path: String) {
+        _uiState.update { state ->
+            state.copy(
+                bookmarks = state.bookmarks.filterNot { it.second == path },
+                statusMessage = "Removed bookmark"
+            )
+        }
+    }
+
     fun addSafTreeUri(uriString: String) {
         _uiState.update { state ->
             if (state.safTreeUris.contains(uriString)) state
             else state.copy(safTreeUris = state.safTreeUris + uriString, statusMessage = "Linked SAF tree")
+        }
+    }
+
+    fun removeSafTreeUri(uriString: String) {
+        _uiState.update { state ->
+            state.copy(safTreeUris = state.safTreeUris - uriString, statusMessage = "Unlinked SAF root")
+        }
+    }
+
+    fun handleIncomingUri(uri: Uri, contentResolver: ContentResolver) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val targetFile: File = if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
+                    File(uri.path!!)
+                } else {
+                    var displayName = "imported_file"
+                    contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (idx >= 0) {
+                                cursor.getString(idx)?.takeIf { it.isNotBlank() }?.let { displayName = it }
+                            }
+                        }
+                    }
+                    val safeName = File(displayName).name.ifBlank { "imported_file" }
+                    val importDir = File(container.fileRepository.getWorkspaceRoot(), "Imported").apply { mkdirs() }
+                    val out = File(importDir, safeName)
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        out.outputStream().use { output -> input.copyTo(output) }
+                    } ?: error("Cannot read incoming file URI")
+                    out
+                }
+
+                withContext(Dispatchers.Main) {
+                    _uiState.update { it.copy(destination = MainDestination.FILES) }
+                    targetFile.parent?.let { navigateTo(it, 0) }
+                    val ext = targetFile.extension.lowercase()
+                    when {
+                        ext in setOf("apk", "apks", "xapk", "apkm") -> inspectApk(targetFile)
+                        ArchiveFormat.fromFileName(targetFile.name) != null -> openArchiveAsFolder(targetFile)
+                        else -> openLocalFilePreview(targetFile)
+                    }
+                }
+            }.onFailure { err ->
+                withContext(Dispatchers.Main) {
+                    postMessage("Unable to open external file: ${err.message}")
+                }
+            }
         }
     }
 
@@ -750,6 +859,20 @@ class ArchiverViewModel(private val container: ArchiverContainer) : ViewModel() 
     fun cancelTask(taskId: String) = container.queueManager.cancelTask(taskId)
     fun clearFinishedTasks() = container.queueManager.clearFinished()
 
+    fun updateThemeMode(mode: ThemeMode) = viewModelScope.launch { container.preferencesRepository.updateThemeMode(mode) }
+    fun toggleDarkLight(currentlyDark: Boolean) {
+        val next = if (currentlyDark) ThemeMode.LIGHT else ThemeMode.DARK
+        updateThemeMode(next)
+    }
+
+    fun openLegalSection(section: LegalSection) {
+        _uiState.update { it.copy(activeLegalSection = section) }
+    }
+
+    fun dismissLegalSection() {
+        _uiState.update { it.copy(activeLegalSection = null) }
+    }
+
     fun updateAccent(accent: AppThemeAccent) = viewModelScope.launch { container.preferencesRepository.updateAccent(accent) }
     fun updateAmoledBlack(enabled: Boolean) = viewModelScope.launch { container.preferencesRepository.updateAmoledBlack(enabled) }
     fun updateDynamicColor(enabled: Boolean) = viewModelScope.launch { container.preferencesRepository.updateDynamicColor(enabled) }
@@ -764,7 +887,7 @@ class ArchiverViewModel(private val container: ArchiverContainer) : ViewModel() 
         _uiState.update { it.copy(statusMessage = null) }
     }
 
-    private fun postMessage(msg: String) {
+    fun postMessage(msg: String) {
         _uiState.update { it.copy(statusMessage = msg) }
     }
 

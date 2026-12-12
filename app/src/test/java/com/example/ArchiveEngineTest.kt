@@ -77,4 +77,74 @@ class ArchiveEngineTest {
         assertEquals(64, report.sha256.length)
         assertEquals(128, report.sha512.length)
     }
+
+    @Test
+    fun `tar gz roundtrip preserves files and directories`() = runTest {
+        val engine = ArchiveEngine()
+        val folder = tempFolder.newFolder("payload_dir")
+        File(folder, "alpha.txt").writeText("alpha-data")
+        val sub = File(folder, "nested").apply { mkdirs() }
+        File(sub, "beta.json").writeText("{\"ok\":true}")
+
+        val tgz = File(tempFolder.root, "bundle.tar.gz")
+        engine.compressFiles(
+            request = CompressionRequest(
+                sourcePaths = listOf(folder.absolutePath),
+                outputFilePath = tgz.absolutePath,
+                format = ArchiveFormat.TAR_GZ,
+                level = 5
+            ),
+            onProgress = { _, _, _ -> },
+            isCancelled = { false },
+            isPaused = { false }
+        )
+        assertTrue(tgz.exists())
+
+        val analysis = engine.analyzeSmartExtract(tgz)
+        assertTrue(analysis.hasSingleRootFolder)
+
+        val outDir = tempFolder.newFolder("tgz_out")
+        engine.extractArchive(
+            request = ExtractionRequest(
+                archivePath = tgz.absolutePath,
+                destinationDir = outDir.absolutePath,
+                smartSubfolder = true
+            ),
+            onProgress = { _, _, _ -> },
+            isCancelled = { false },
+            isPaused = { false }
+        )
+        assertEquals("alpha-data", File(outDir, "payload_dir/alpha.txt").readText())
+        assertEquals("{\"ok\":true}", File(outDir, "payload_dir/nested/beta.json").readText())
+    }
+
+    @Test
+    fun `zip slip entry is blocked during extraction`() = runTest {
+        val engine = ArchiveEngine()
+        val maliciousZip = File(tempFolder.root, "slip.zip")
+        java.util.zip.ZipOutputStream(maliciousZip.outputStream()).use { zos ->
+            zos.putNextEntry(java.util.zip.ZipEntry("../../escaped.txt"))
+            zos.write("bad".toByteArray())
+            zos.closeEntry()
+        }
+
+        val outDir = tempFolder.newFolder("safe_dest")
+        var blocked = false
+        try {
+            engine.extractArchive(
+                request = ExtractionRequest(
+                    archivePath = maliciousZip.absolutePath,
+                    destinationDir = outDir.absolutePath,
+                    smartSubfolder = false
+                ),
+                onProgress = { _, _, _ -> },
+                isCancelled = { false },
+                isPaused = { false }
+            )
+        } catch (_: SecurityException) {
+            blocked = true
+        }
+        assertTrue("Zip-Slip traversal should throw SecurityException", blocked)
+    }
 }
+

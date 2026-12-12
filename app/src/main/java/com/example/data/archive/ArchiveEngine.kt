@@ -100,7 +100,15 @@ class ArchiveEngine {
         archiveFile: File,
         password: String? = null
     ): SmartExtractAnalysis = withContext(Dispatchers.IO) {
-        val entries = runCatching { listEntries(archiveFile, password) }.getOrDefault(emptyList())
+        var passwordExceptionDetected = false
+        val entries = runCatching { listEntries(archiveFile, password) }
+            .onFailure { err ->
+                val msg = (err.message ?: "") + " " + err.javaClass.simpleName
+                if (msg.contains("password", ignoreCase = true) || msg.contains("encrypt", ignoreCase = true)) {
+                    passwordExceptionDetected = true
+                }
+            }
+            .getOrDefault(emptyList())
         val topLevelSegments = entries
             .mapNotNull { entry ->
                 val clean = entry.fullPath.trim('/')
@@ -113,7 +121,7 @@ class ArchiveEngine {
         val compressedSize = archiveFile.length().coerceAtLeast(1L)
         val ratio = totalUncompressed.toDouble() / compressedSize.toDouble()
         val isZipBomb = totalUncompressed > 4L * 1024L * 1024L * 1024L || (compressedSize > 1024L && ratio > 120.0)
-        val hasEncrypted = entries.any { it.isEncrypted }
+        val hasEncrypted = passwordExceptionDetected || entries.any { it.isEncrypted }
         val isMultiPart = archiveFile.name.lowercase().let {
             it.endsWith(".001") || it.matches(Regex(".*\\.z\\d{2}$")) || it.matches(Regex(".*\\.r\\d{2}$"))
         }
@@ -620,7 +628,7 @@ class ArchiveEngine {
         }
     }
 
-    private fun compressZip(
+    private suspend fun compressZip(
         sources: List<File>,
         outFile: File,
         request: CompressionRequest,
@@ -654,27 +662,42 @@ class ArchiveEngine {
         sources.forEach { if (it.isDirectory) foldersOnly += it else filesOnly += it }
 
         if (request.splitSizeBytes >= 65536L) {
-            if (filesOnly.isNotEmpty()) {
+            if (foldersOnly.isEmpty() && filesOnly.isNotEmpty()) {
                 zip.createSplitZipFile(filesOnly, params, true, request.splitSizeBytes)
-            }
-            foldersOnly.forEach { folder ->
-                zip.createSplitZipFileFromFolder(folder, params, true, request.splitSizeBytes)
+            } else if (filesOnly.isEmpty() && foldersOnly.size == 1) {
+                zip.createSplitZipFileFromFolder(foldersOnly.first(), params, true, request.splitSizeBytes)
+            } else {
+                val stagingDir = File(outFile.parentFile, ".yv_split_stage_${System.currentTimeMillis()}").apply { mkdirs() }
+                try {
+                    sources.forEach { src ->
+                        src.copyRecursively(File(stagingDir, src.name), overwrite = true)
+                    }
+                    zip.createSplitZipFileFromFolder(stagingDir, params, true, request.splitSizeBytes)
+                } finally {
+                    stagingDir.deleteRecursively()
+                }
             }
             onProgress(totalBytes, totalBytes, outFile.name)
             return
         }
 
         var processed = 0L
-        filesOnly.forEach { f ->
+        for (f in filesOnly) {
             if (isCancelled()) throw InterruptedException("Cancelled")
-            while (isPaused()) Thread.sleep(60)
+            while (isPaused()) {
+                if (isCancelled()) throw InterruptedException("Cancelled")
+                delay(80)
+            }
             zip.addFile(f, params)
             processed += f.length()
             onProgress(processed, totalBytes, f.name)
         }
-        foldersOnly.forEach { folder ->
+        for (folder in foldersOnly) {
             if (isCancelled()) throw InterruptedException("Cancelled")
-            while (isPaused()) Thread.sleep(60)
+            while (isPaused()) {
+                if (isCancelled()) throw InterruptedException("Cancelled")
+                delay(80)
+            }
             zip.addFolder(folder, params)
             processed += folderSize(folder)
             onProgress(processed.coerceAtMost(totalBytes), totalBytes, folder.name)

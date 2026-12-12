@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,23 +19,28 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
@@ -85,6 +91,7 @@ import com.example.domain.model.AppThemeAccent
 import com.example.domain.model.ArchiveTaskStatus
 import com.example.domain.model.DensityMode
 import com.example.domain.model.InstalledAppInfo
+import com.example.domain.model.ThemeMode
 import com.example.domain.model.VaultPasswordEntry
 import com.example.ui.components.formatBytes
 import com.example.ui.theme.MonoCodeStyle
@@ -524,7 +531,7 @@ fun TaskQueueScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(task.title, style = MaterialTheme.typography.titleMedium)
-                                val speedStr = String.format("%.1f MB/s", task.speedBytesPerSec / (1024f * 1024f))
+                                val speedStr = String.format(java.util.Locale.US, "%.1f MB/s", task.speedBytesPerSec / (1024f * 1024f))
                                 Text(
                                     "${task.status.name} • ${task.threadCount} threads • $speedStr • ETA ${task.etaSeconds}s",
                                     style = MaterialTheme.typography.labelSmall,
@@ -572,12 +579,15 @@ fun ToolsAndSettingsScreen(
     onRefreshApps: () -> Unit,
     onShareWorkspaceArchive: () -> Unit,
     onOpenSafTree: () -> Unit,
+    onRemoveSafTree: (String) -> Unit,
+    onUpdateThemeMode: (ThemeMode) -> Unit,
     onUpdateAccent: (AppThemeAccent) -> Unit,
     onUpdateAmoled: (Boolean) -> Unit,
     onUpdateDynamic: (Boolean) -> Unit,
     onUpdateDensity: (DensityMode) -> Unit,
     onUpdateHidden: (Boolean) -> Unit,
-    onUpdateThreads: (Int) -> Unit
+    onUpdateThreads: (Int) -> Unit,
+    onOpenLegalSection: (LegalSection) -> Unit
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -607,6 +617,31 @@ fun ToolsAndSettingsScreen(
                             Text("Offline File Drop")
                         }
                     }
+                    if (state.safTreeUris.isNotEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Linked SAF Roots (${state.safTreeUris.size})",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = YvGold
+                        )
+                        state.safTreeUris.forEach { uri ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = android.net.Uri.decode(uri).substringAfterLast('/'),
+                                    style = MonoCodeStyle,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(onClick = { onRemoveSafTree(uri) }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Unlink SAF root", modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -614,10 +649,28 @@ fun ToolsAndSettingsScreen(
         item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Material 3 & AMOLED Appearance", style = MaterialTheme.typography.titleMedium)
+                    Text("Appearance & Theme", style = MaterialTheme.typography.titleMedium)
+
+                    Text("Theme Mode", style = MaterialTheme.typography.labelLarge)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ThemeMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = state.preferences.themeMode == mode,
+                                onClick = { onUpdateThemeMode(mode) },
+                                label = { Text(mode.label) },
+                                modifier = Modifier.testTag("theme_mode_${mode.name.lowercase()}")
+                            )
+                        }
+                    }
 
                     Text("Accent Palette", style = MaterialTheme.typography.labelLarge)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         AppThemeAccent.entries.forEach { accent ->
                             FilterChip(
                                 selected = state.preferences.accent == accent,
@@ -632,7 +685,7 @@ fun ToolsAndSettingsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("Pitch-Black AMOLED Mode", style = MaterialTheme.typography.bodyMedium)
+                        Text("Pitch-Black AMOLED Mode (Dark)", style = MaterialTheme.typography.bodyMedium)
                         Switch(checked = state.preferences.amoledBlack, onCheckedChange = onUpdateAmoled)
                     }
 
@@ -655,7 +708,10 @@ fun ToolsAndSettingsScreen(
                     }
 
                     Text("List Density", style = MaterialTheme.typography.labelLarge)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         DensityMode.entries.forEach { mode ->
                             FilterChip(
                                 selected = state.preferences.densityMode == mode,
@@ -666,13 +722,61 @@ fun ToolsAndSettingsScreen(
                     }
 
                     Text("Default Worker Cores: ${state.preferences.defaultThreads}", style = MaterialTheme.typography.labelLarge)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         listOf(2, 4, 6, 8).forEach { c ->
                             FilterChip(
                                 selected = state.preferences.defaultThreads == c,
                                 onClick = { onUpdateThreads(c) },
                                 label = { Text("${c}x") }
                             )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Privacy, Terms & Help", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Archiver-YV • Package: in.archiver.yourview • Contact: yourview.in@gmail.com",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { onOpenLegalSection(LegalSection.PRIVACY) },
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier.weight(1f).testTag("open_privacy_button")
+                        ) {
+                            Icon(Icons.Rounded.PrivacyTip, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Privacy", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = { onOpenLegalSection(LegalSection.TERMS) },
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier.weight(1f).testTag("open_terms_button")
+                        ) {
+                            Icon(Icons.Rounded.Gavel, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Terms", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = { onOpenLegalSection(LegalSection.HELP) },
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier.weight(1f).testTag("open_help_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.HelpOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Help", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }

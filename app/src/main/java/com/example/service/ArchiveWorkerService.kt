@@ -44,7 +44,7 @@ class ArchiveWorkerService : Service() {
                         stopSelf()
                     }
                 } else {
-                    val speedMb = String.format("%.1f MB/s", active.speedBytesPerSec / (1024f * 1024f))
+                    val speedMb = String.format(java.util.Locale.US, "%.1f MB/s", active.speedBytesPerSec / (1024f * 1024f))
                     val pct = (active.progress * 100).toInt()
                     val text = "${active.title} • $pct% ($speedMb, ETA ${active.etaSeconds}s)"
                     val manager = getSystemService(NotificationManager::class.java)

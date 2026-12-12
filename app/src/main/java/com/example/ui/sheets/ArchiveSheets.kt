@@ -442,3 +442,67 @@ fun ChecksumDialog(
         }
     )
 }
+
+@Composable
+fun ArchivePasswordPromptDialog(
+    archiveName: String,
+    vaultEntries: List<VaultPasswordEntry>,
+    revealedVaultSecrets: Map<String, String>,
+    onRevealVaultEntry: (VaultPasswordEntry) -> Unit,
+    onDismiss: () -> Unit,
+    onConfirmPassword: (String) -> Unit
+) {
+    var password by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Rounded.Lock, contentDescription = null, tint = YvGold) },
+        title = { Text("Encrypted Archive") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "Enter the password for $archiveName to decrypt and inspect its contents.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("Archive Password") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("archive_password_input")
+                )
+                if (vaultEntries.isNotEmpty()) {
+                    Text("Auto-fill from Keystore Vault:", style = MaterialTheme.typography.labelSmall, color = YvGold)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        vaultEntries.forEach { entry ->
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    val secret = revealedVaultSecrets[entry.id]
+                                    if (secret != null) password = secret else onRevealVaultEntry(entry)
+                                },
+                                label = { Text(entry.label) }
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { if (password.isNotEmpty()) onConfirmPassword(password) },
+                enabled = password.isNotEmpty(),
+                modifier = Modifier.testTag("unlock_archive_button")
+            ) {
+                Text("Unlock")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+

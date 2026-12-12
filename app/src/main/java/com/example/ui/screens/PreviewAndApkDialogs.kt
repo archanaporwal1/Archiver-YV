@@ -13,8 +13,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -88,6 +90,10 @@ fun BuiltInPreviewDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Scaffold(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding(),
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {
                 Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
@@ -180,7 +186,7 @@ fun BuiltInPreviewDialog(
                                 itemsIndexed(lines) { index, line ->
                                     Row(modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp)) {
                                         Text(
-                                            text = String.format("%4d ", index + 1),
+                                            text = String.format(java.util.Locale.US, "%4d ", index + 1),
                                             style = MonoCodeStyle,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                                             modifier = Modifier.width(46.dp)

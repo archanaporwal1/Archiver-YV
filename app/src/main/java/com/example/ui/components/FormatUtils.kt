@@ -117,14 +117,14 @@ fun formatHexDump(bytes: ByteArray, maxBytes: Int = 16 * 1024): List<String> {
         for (i in offset until offset + 16) {
             if (i < end) {
                 val b = bytes[i].toInt() and 0xFF
-                hexPart.append(String.format("%02X ", b))
+                hexPart.append(String.format(Locale.US, "%02X ", b))
                 asciiPart.append(if (b in 32..126) b.toChar() else '.')
             } else {
                 hexPart.append("   ")
             }
             if (i == offset + 7) hexPart.append(' ')
         }
-        lines += String.format("%08X  %s |%s|", offset, hexPart.toString(), asciiPart.toString())
+        lines += String.format(Locale.US, "%08X  %s |%s|", offset, hexPart.toString(), asciiPart.toString())
         offset += 16
     }
     if (bytes.size > limit) {

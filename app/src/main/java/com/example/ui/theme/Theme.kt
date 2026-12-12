@@ -53,21 +53,34 @@ private fun buildAmoledScheme(accent: AppThemeAccent, amoledBlack: Boolean): Col
 }
 
 private fun buildLightScheme(accent: AppThemeAccent): ColorScheme {
-    val primary = when (accent) {
-        AppThemeAccent.EMERALD -> Color(0xFF007B52)
-        AppThemeAccent.COBALT -> Color(0xFF005EB8)
-        AppThemeAccent.AMBER -> Color(0xFFB26B00)
-        AppThemeAccent.CRIMSON -> Color(0xFFB51B3D)
+    val (primary, container, onContainer) = when (accent) {
+        AppThemeAccent.EMERALD -> Triple(Color(0xFF007B52), Color(0xFFD2F5E5), Color(0xFF003823))
+        AppThemeAccent.COBALT -> Triple(Color(0xFF005EB8), Color(0xFFD6E9FF), Color(0xFF002B57))
+        AppThemeAccent.AMBER -> Triple(Color(0xFFA86200), Color(0xFFFFEBC7), Color(0xFF3E2200))
+        AppThemeAccent.CRIMSON -> Triple(Color(0xFFB51B3D), Color(0xFFFFD9E0), Color(0xFF540016))
     }
     return lightColorScheme(
         primary = primary,
         onPrimary = Color.White,
-        secondary = Color(0xFF967318),
+        primaryContainer = container,
+        onPrimaryContainer = onContainer,
+        secondary = Color(0xFF8C670C),
+        onSecondary = Color.White,
+        secondaryContainer = Color(0xFFFAF0D4),
+        onSecondaryContainer = Color(0xFF3A2A00),
         background = LightBackground,
-        surface = LightSurface,
-        surfaceVariant = LightContainer,
         onBackground = LightOnSurface,
-        onSurface = LightOnSurface
+        surface = LightSurface,
+        onSurface = LightOnSurface,
+        surfaceVariant = LightContainer,
+        onSurfaceVariant = Color(0xFF475569),
+        surfaceContainerLowest = Color(0xFFFFFFFF),
+        surfaceContainerLow = Color(0xFFF1F5F9),
+        surfaceContainer = Color(0xFFE9EEF5),
+        surfaceContainerHigh = Color(0xFFE0E7F0),
+        surfaceContainerHighest = Color(0xFFD5DEE9),
+        outline = Color(0xFFCBD5E1),
+        outlineVariant = Color(0xFFE2E8F0)
     )
 }
 
