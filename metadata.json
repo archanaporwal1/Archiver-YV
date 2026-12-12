@@ -1,0 +1,6 @@
+{
+  "name": "Archiver-YV",
+  "description": "Ultra-fast, offline-first Android archive manager, dual-pane file explorer, checksum verifier, APK/XAPK installer, and Keystore password vault.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

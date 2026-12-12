@@ -1,0 +1,24 @@
+<resources>
+    <string name="app_name">Archiver-YV</string>
+    <string name="tagline_offline">Offline • Zero Telemetry • Native Engine</string>
+    <string name="nav_files">Files</string>
+    <string name="nav_analyzer">Analyzer</string>
+    <string name="nav_vault">Vault</string>
+    <string name="nav_queue">Queue</string>
+    <string name="nav_tools">Tools</string>
+    <string name="permission_all_files_title">All Files Access Required</string>
+    <string name="permission_all_files_desc">Grant All Files Access to browse internal storage, SD cards, and extract archives anywhere offline.</string>
+    <string name="permission_grant">Grant Access</string>
+    <string name="action_extract_here">Extract Here</string>
+    <string name="action_smart_extract">Smart Extract</string>
+    <string name="action_compress">Compress</string>
+    <string name="action_test_archive">Test Integrity</string>
+    <string name="action_checksum">Checksums</string>
+    <string name="action_dual_pane">Dual Pane</string>
+    <string name="action_new_folder">New Folder</string>
+    <string name="action_new_archive">New Archive</string>
+    <string name="action_paste">Paste Here</string>
+    <string name="action_scan">Storage Scan</string>
+    <string name="empty_folder_title">Empty Directory</string>
+    <string name="empty_folder_subtitle">Tap + to create a folder, build a new archive, or import files via SAF.</string>
+</resources>

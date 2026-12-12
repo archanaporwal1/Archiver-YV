@@ -1,0 +1,207 @@
+package com.example.data.apk
+
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
+import android.os.Build
+import com.example.domain.model.ApkInspectionResult
+import com.example.domain.model.InstalledAppInfo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import net.lingala.zip4j.ZipFile
+import net.lingala.zip4j.model.ZipParameters
+import net.lingala.zip4j.model.enums.CompressionLevel
+import net.lingala.zip4j.model.enums.CompressionMethod
+import java.io.File
+import java.io.FileInputStream
+import java.security.MessageDigest
+
+class ApkManager(private val context: Context) {
+
+    suspend fun inspectPackageFile(file: File): ApkInspectionResult = withContext(Dispatchers.IO) {
+        val lower = file.name.lowercase()
+        val isBundle = lower.endsWith(".apks") || lower.endsWith(".xapk") || lower.endsWith(".apkm")
+
+        if (isBundle) {
+            val zip = ZipFile(file)
+            val apkEntries = zip.fileHeaders
+                .filter { it.fileName.lowercase().endsWith(".apk") }
+                .map { it.fileName }
+            val tempDir = File(context.cacheDir, "apk_inspect_${System.currentTimeMillis()}").apply { mkdirs() }
+            try {
+                val baseEntry = zip.fileHeaders.firstOrNull {
+                    it.fileName.equals("base.apk", ignoreCase = true) ||
+                        it.fileName.lowercase().endsWith("/base.apk")
+                } ?: zip.fileHeaders.firstOrNull { it.fileName.lowercase().endsWith(".apk") }
+
+                if (baseEntry != null) {
+                    zip.extractFile(baseEntry, tempDir.absolutePath)
+                    val extractedBase = File(tempDir, baseEntry.fileName)
+                    if (extractedBase.exists()) {
+                        return@withContext inspectSingleApk(extractedBase, file.absolutePath, apkEntries, true)
+                    }
+                }
+                ApkInspectionResult(
+                    filePath = file.absolutePath,
+                    packageName = file.nameWithoutExtension,
+                    appName = file.nameWithoutExtension,
+                    versionName = "Bundle",
+                    versionCode = 0L,
+                    minSdk = 21,
+                    targetSdk = 35,
+                    permissions = emptyList(),
+                    splitEntries = apkEntries,
+                    signatureSha256 = "Multi-APK Bundle (${apkEntries.size} splits)",
+                    isBundle = true
+                )
+            } finally {
+                tempDir.deleteRecursively()
+            }
+        } else {
+            inspectSingleApk(file, file.absolutePath, emptyList(), false)
+        }
+    }
+
+    private fun inspectSingleApk(
+        apkFile: File,
+        originalPath: String,
+        splitEntries: List<String>,
+        isBundle: Boolean
+    ): ApkInspectionResult {
+        val pm = context.packageManager
+        val flags = PackageManager.GET_PERMISSIONS or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) PackageManager.GET_SIGNING_CERTIFICATES else 0
+
+        @Suppress("DEPRECATION")
+        val info = pm.getPackageArchiveInfo(apkFile.absolutePath, flags)
+        val appInfo = info?.applicationInfo?.apply {
+            sourceDir = apkFile.absolutePath
+            publicSourceDir = apkFile.absolutePath
+        }
+        val appName = appInfo?.let { pm.getApplicationLabel(it).toString() } ?: apkFile.nameWithoutExtension
+        val perms = info?.requestedPermissions?.toList().orEmpty()
+        val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info?.longVersionCode ?: 0L
+        } else {
+            @Suppress("DEPRECATION")
+            info?.versionCode?.toLong() ?: 0L
+        }
+
+        val sigHash = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val sigs = info?.signingInfo?.apkContentsSigners
+            sigs?.firstOrNull()?.toByteArray()?.let { bytes ->
+                MessageDigest.getInstance("SHA-256").digest(bytes)
+                    .joinToString(":") { "%02X".format(it) }
+            } ?: "Unsigned / v2+ check on install"
+        } else {
+            "Verified on install"
+        }
+
+        return ApkInspectionResult(
+            filePath = originalPath,
+            packageName = info?.packageName ?: "unknown.package",
+            appName = appName,
+            versionName = info?.versionName ?: "1.0",
+            versionCode = versionCode,
+            minSdk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) appInfo?.minSdkVersion ?: 24 else 24,
+            targetSdk = appInfo?.targetSdkVersion ?: 35,
+            permissions = perms,
+            splitEntries = splitEntries,
+            signatureSha256 = sigHash,
+            isBundle = isBundle
+        )
+    }
+
+    suspend fun listInstalledUserApps(): List<InstalledAppInfo> = withContext(Dispatchers.IO) {
+        val pm = context.packageManager
+        val packages = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(0L))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getInstalledPackages(0)
+        }
+        packages.mapNotNull { pkg ->
+            val appInfo = pkg.applicationInfo ?: return@mapNotNull null
+            val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+            if (isSystem) return@mapNotNull null
+            val baseApk = File(appInfo.sourceDir)
+            val splits = appInfo.splitSourceDirs?.toList().orEmpty()
+            val totalSize = baseApk.length() + splits.sumOf { File(it).length() }
+            InstalledAppInfo(
+                packageName = pkg.packageName,
+                appName = pm.getApplicationLabel(appInfo).toString(),
+                versionName = pkg.versionName ?: "1.0",
+                sourceApkPath = appInfo.sourceDir,
+                splitApkPaths = splits,
+                sizeBytes = totalSize
+            )
+        }.sortedBy { it.appName.lowercase() }
+    }
+
+    suspend fun backupApp(app: InstalledAppInfo, destDir: File): File = withContext(Dispatchers.IO) {
+        if (!destDir.exists()) destDir.mkdirs()
+        val safeName = app.appName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        if (app.splitApkPaths.isEmpty()) {
+            val out = File(destDir, "${safeName}_v${app.versionName}.apk")
+            File(app.sourceApkPath).copyTo(out, overwrite = true)
+            out
+        } else {
+            val out = File(destDir, "${safeName}_v${app.versionName}.apks")
+            if (out.exists()) out.delete()
+            val zip = ZipFile(out)
+            val params = ZipParameters().apply {
+                compressionMethod = CompressionMethod.STORE
+                compressionLevel = CompressionLevel.NO_COMPRESSION
+            }
+            val files = listOf(File(app.sourceApkPath)) + app.splitApkPaths.map { File(it) }
+            zip.addFiles(files.filter { it.exists() }, params)
+            out
+        }
+    }
+
+    suspend fun installPackageSession(file: File): Unit = withContext(Dispatchers.IO) {
+        val installer = context.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+        val sessionId = installer.createSession(params)
+        val session = installer.openSession(sessionId)
+
+        val lower = file.name.lowercase()
+        val tempDir = File(context.cacheDir, "apk_install_${System.currentTimeMillis()}").apply { mkdirs() }
+        try {
+            val apkFiles: List<File> = if (lower.endsWith(".apks") || lower.endsWith(".xapk") || lower.endsWith(".apkm")) {
+                val zip = ZipFile(file)
+                zip.fileHeaders
+                    .filter { it.fileName.lowercase().endsWith(".apk") }
+                    .mapNotNull { header ->
+                        zip.extractFile(header, tempDir.absolutePath)
+                        File(tempDir, header.fileName).takeIf { it.exists() }
+                    }
+            } else {
+                listOf(file)
+            }
+
+            require(apkFiles.isNotEmpty()) { "No APK payloads found inside ${file.name}" }
+
+            apkFiles.forEachIndexed { index, apk ->
+                session.openWrite("split_$index.apk", 0, apk.length()).use { out ->
+                    FileInputStream(apk).use { input ->
+                        input.copyTo(out, 64 * 1024)
+                    }
+                    session.fsync(out)
+                }
+            }
+
+            val callbackIntent = Intent(context, PackageInstallReceiver::class.java)
+            val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+            val pendingIntent = PendingIntent.getBroadcast(context, sessionId, callbackIntent, pendingFlags)
+            session.commit(pendingIntent.intentSender)
+        } finally {
+            session.close()
+            tempDir.deleteRecursively()
+        }
+    }
+}
