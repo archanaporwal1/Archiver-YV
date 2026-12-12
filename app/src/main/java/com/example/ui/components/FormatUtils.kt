@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Code
@@ -8,7 +9,6 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.ui.graphics.Color
@@ -53,7 +53,7 @@ fun iconForFileNode(node: FileNode): Pair<ImageVector, Color> {
             Icons.Rounded.VideoFile to Color(0xFFA78BFA)
         ext == "pdf" -> Icons.Rounded.PictureAsPdf to Color(0xFFFF5A79)
         ext in setOf("txt", "log", "md", "csv") -> Icons.Rounded.Description to Color(0xFF94A3B8)
-        else -> Icons.Rounded.InsertDriveFile to Color(0xFF7D8B99)
+        else -> Icons.AutoMirrored.Rounded.InsertDriveFile to Color(0xFF7D8B99)
     }
 }
 
